@@ -17,10 +17,10 @@
 
 | 组别 | 改动（其余保持基线） | 第 10 Epoch 测试准确率 |
 | --- | --- | --- |
-| 基线 (baseline) | tanh + AvgPool + Adam(lr=0.001) | 98.69% |
-| 实验 3 (relu) | 激活函数 tanh → ReLU | 98.92% |
-| 实验 4 (maxpool) | 池化 AvgPool → MaxPool | 98.66% |
-| 实验 5 (nonorm) | 去掉输入归一化 Normalize | 98.57% |
+| 基线 (baseline) | tanh + AvgPool + Adam(lr=0.001) | 98.57% |
+| 实验 3 (relu) | 激活函数 tanh → ReLU | 99.14% |
+| 实验 4 (maxpool) | 池化 AvgPool → MaxPool | 98.75% |
+| 实验 5 (nonorm) | 去掉输入归一化 Normalize | 98.56% |
 | 实验 6 (sgd) | 优化器 Adam → SGD(lr=0.01, momentum=0.9) | 99.05% |
 
 ## 云端复现

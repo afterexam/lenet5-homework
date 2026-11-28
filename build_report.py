@@ -157,6 +157,12 @@ def main():
     nonorm = recs["nonorm_adam"]
     sgd = recs["tanh_sgd"]
 
+    all_recs = {"基线": base, "ReLU": relu, "MaxPool": maxp, "无归一化": nonorm, "SGD(m=0.9)": sgd}
+    best_final = max(all_recs.items(), key=lambda kv: kv[1]["test_acc"][-1])
+    lowest_final = min(all_recs.items(), key=lambda kv: kv[1]["test_loss"][-1])
+    relu_peak_ep = relu["test_acc"].index(max(relu["test_acc"])) + 1
+    spread = best_final[1]["test_acc"][-1] - min(r["test_acc"][-1] for r in all_recs.values())
+
     doc = Document()
     _configure_doc(doc)
 
@@ -196,10 +202,10 @@ def main():
     )
     _add_para(
         doc,
-        f"五组对照中 SGD(lr=0.01, momentum=0.9) 最终泛化最优（{sgd['test_acc'][-1]:.2f}%，测试损失 {sgd['test_loss'][-1]:.4f}），"
-        f"其次为 ReLU（{relu['test_acc'][-1]:.2f}%，峰值 {max(relu['test_acc']):.2f}%）；去掉输入归一化对早期收敛与最终精度伤害最大"
-        f"（{nonorm['test_acc'][-1]:.2f}%，测试损失 {nonorm['test_loss'][-1]:.4f}）。五组差异在 0.5 个百分点以内，"
-        "但测试损失、收敛速率与泛化间隙均体现出清晰规律。",
+        f"五组对照中 {best_final[0]} 的第 10 epoch 测试准确率最高（{best_final[1]['test_acc'][-1]:.2f}%），"
+        f"{lowest_final[0]} 的最终测试损失最低（{lowest_final[1]['test_loss'][-1]:.4f}）；"
+        f"去掉输入归一化对早期收敛伤害最大（第 1 epoch 仅 {nonorm['test_acc'][0]:.2f}%，基线 {base['test_acc'][0]:.2f}%）。"
+        f"五组最终差异在 {spread:.1f} 个百分点以内，但测试损失、收敛速率与泛化间隙均体现出清晰规律。",
         bold_prefix="结论先行：",
     )
     _add_image(
@@ -269,8 +275,9 @@ def main():
     _add_para(
         doc,
         f"ReLU 在收敛速度与最终精度上均优于 tanh：第 1 epoch 测试准确率即达 {relu['test_acc'][0]:.2f}%（基线 {base['test_acc'][0]:.2f}%），"
-        f"第 5 epoch 提前达到峰值 {max(relu['test_acc']):.2f}%，第 10 epoch 测试准确率 {relu['test_acc'][-1]:.2f}%（高于基线 {base['test_acc'][-1]:.2f}% 约 "
-        f"{relu['test_acc'][-1] - base['test_acc'][-1]:+.2f}pp），测试损失 {relu['test_loss'][-1]:.4f}（基线 {base['test_loss'][-1]:.4f}）。"
+        f"第 {relu_peak_ep} epoch 达到全程峰值 {max(relu['test_acc']):.2f}%"
+        + ("" if relu_peak_ep == len(relu["test_acc"]) else f"，第 10 epoch 收于 {relu['test_acc'][-1]:.2f}%")
+        + f"（高于基线 {base['test_acc'][-1]:.2f}% 约 {relu['test_acc'][-1] - base['test_acc'][-1]:+.2f}pp），测试损失 {relu['test_loss'][-1]:.4f}（基线 {base['test_loss'][-1]:.4f}）。"
         "原因在于 ReLU 在正区间导数恒为 1，有效缓解了 tanh 在饱和区（|x| 较大时导数趋近 0）导致的梯度衰减，优化更顺畅。",
     )
     _add_image(doc, "exp3_compare_relu.png", "图 5  实验 3：tanh 基线与 ReLU 组的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)
@@ -305,8 +312,8 @@ def main():
     _add_para(
         doc,
         f"两组呈现典型的「前期速度 vs 后期泛化」权衡：第 1 epoch 时 Adam 凭借自适应学习率快速达到 {base['test_acc'][0]:.2f}% 测试准确率，"
-        f"领先 SGD 的 {sgd['test_acc'][0]:.2f}%；但随着训练推进，SGD + 动量稳步下降并在第 10 epoch 取得五组最高的 {sgd['test_acc'][-1]:.2f}% "
-        f"测试准确率与最低的 {sgd['test_loss'][-1]:.4f} 测试损失（Adam 为 {base['test_acc'][-1]:.2f}% / {base['test_loss'][-1]:.4f}）。"
+        f"领先 SGD 的 {sgd['test_acc'][0]:.2f}%；但随着训练推进，SGD + 动量稳步下降，第 10 epoch 测试准确率 {sgd['test_acc'][-1]:.2f}%"
+        f"高于同组对照 Adam 的 {base['test_acc'][-1]:.2f}%（测试损失 {sgd['test_loss'][-1]:.4f} 对 {base['test_loss'][-1]:.4f}）。"
         "原论文使用 SGD 一是因为 1998 年尚无 Adam 等自适应优化器，二是小模型视觉任务上动量 SGD 往往能收敛到更平坦的极小值、后期泛化优于 Adam。",
     )
     _add_image(doc, "exp6_compare_sgd.png", "图 8  实验 6：Adam 基线与 SGD(momentum=0.9) 的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)

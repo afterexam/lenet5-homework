@@ -1,0 +1,170 @@
+{
+ "total": 10000,
+ "wrong": 95,
+ "acc": 99.05,
+ "convention": "row=true,col=pred",
+ "top_pairs": [
+  {
+   "true": 9,
+   "pred": 4,
+   "count": 11
+  },
+  {
+   "true": 5,
+   "pred": 3,
+   "count": 8
+  },
+  {
+   "true": 9,
+   "pred": 7,
+   "count": 8
+  },
+  {
+   "true": 6,
+   "pred": 1,
+   "count": 4
+  },
+  {
+   "true": 4,
+   "pred": 9,
+   "count": 3
+  },
+  {
+   "true": 6,
+   "pred": 4,
+   "count": 3
+  },
+  {
+   "true": 6,
+   "pred": 5,
+   "count": 3
+  },
+  {
+   "true": 7,
+   "pred": 2,
+   "count": 3
+  }
+ ],
+ "first_24": [
+  {
+   "idx": 247,
+   "true": 4,
+   "pred": 6
+  },
+  {
+   "idx": 340,
+   "true": 5,
+   "pred": 3
+  },
+  {
+   "idx": 447,
+   "true": 4,
+   "pred": 9
+  },
+  {
+   "idx": 449,
+   "true": 3,
+   "pred": 5
+  },
+  {
+   "idx": 582,
+   "true": 8,
+   "pred": 2
+  },
+  {
+   "idx": 625,
+   "true": 6,
+   "pred": 4
+  },
+  {
+   "idx": 659,
+   "true": 2,
+   "pred": 1
+  },
+  {
+   "idx": 674,
+   "true": 5,
+   "pred": 3
+  },
+  {
+   "idx": 684,
+   "true": 7,
+   "pred": 3
+  },
+  {
+   "idx": 691,
+   "true": 8,
+   "pred": 4
+  },
+  {
+   "idx": 716,
+   "true": 1,
+   "pred": 7
+  },
+  {
+   "idx": 947,
+   "true": 8,
+   "pred": 9
+  },
+  {
+   "idx": 951,
+   "true": 5,
+   "pred": 9
+  },
+  {
+   "idx": 1014,
+   "true": 6,
+   "pred": 5
+  },
+  {
+   "idx": 1044,
+   "true": 6,
+   "pred": 8
+  },
+  {
+   "idx": 1182,
+   "true": 6,
+   "pred": 5
+  },
+  {
+   "idx": 1226,
+   "true": 7,
+   "pred": 2
+  },
+  {
+   "idx": 1232,
+   "true": 9,
+   "pred": 4
+  },
+  {
+   "idx": 1247,
+   "true": 9,
+   "pred": 5
+  },
+  {
+   "idx": 1299,
+   "true": 5,
+   "pred": 7
+  },
+  {
+   "idx": 1319,
+   "true": 8,
+   "pred": 3
+  },
+  {
+   "idx": 1393,
+   "true": 5,
+   "pred": 3
+  },
+  {
+   "idx": 1414,
+   "true": 9,
+   "pred": 7
+  },
+  {
+   "idx": 1549,
+   "true": 4,
+   "pred": 6
+  }
+ ]
+}

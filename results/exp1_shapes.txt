@@ -6,3 +6,4 @@ S4 pool2       shape = (1, 16, 5, 5)   (10->5)
 C5 conv3       shape = (1, 120, 1, 1)
 F6 fc1         shape = (1, 84)
 output fc2     shape = (1, 10)
+Total trainable params = 61706
