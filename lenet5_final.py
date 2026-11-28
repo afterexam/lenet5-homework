@@ -347,12 +347,14 @@ def run_expE_error_analysis():
     """选做 E：生成标准混淆矩阵 (行=真实, 列=预测, 0-9 全刻度) 与错例网格图。"""
     torch, _, _, DataLoader, datasets, transforms = _import_torch()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    ckpt = OUT_DIR / "tanh_sgd.pth"
+    best_name, best_rec = _pick_best_run()
+    ckpt = OUT_DIR / f"{best_name}.pth"
     if not ckpt.exists():
         raise FileNotFoundError(f"Missing best-model weights: {ckpt}")
 
     device = get_device(torch)
-    model = build_model("tanh", "avg").to(device)
+    cfg = best_rec["cfg"]
+    model = build_model(cfg["act"], cfg["pool"]).to(device)
     model.load_state_dict(torch.load(ckpt, map_location=device))
     model.eval()
 
@@ -409,7 +411,7 @@ def run_expE_error_analysis():
             ax.imshow(raw_img.squeeze(0).numpy(), cmap="gray")
             ax.set_title(f"true {t_lbl} -> {int(preds[idx])}", fontsize=8.5)
         ax.axis("off")
-    fig.suptitle("First 24 misclassified samples (SGD best model)", fontsize=11)
+    fig.suptitle(f"First 24 misclassified samples ({best_name}, best run)", fontsize=11)
     fig.tight_layout()
     fig.savefig(OUT_DIR / "expE_wrong.png", dpi=150)
     plt.close(fig)
@@ -480,14 +482,14 @@ def plot_pair_compare(base, var, var_label, title_prefix, out_name):
     plt.close(fig)
 
 
-def plot_exp8_best(best_rec):
+def plot_exp8_best(best_rec, best_label="Best Run"):
     ep = list(range(1, len(best_rec["test_loss"]) + 1))
     tr_loss = _effective_train_loss(best_rec)
 
     fig, ax = plt.subplots(1, 2, figsize=(11.2, 4.2))
     ax[0].plot(ep, tr_loss, color="#1f77b4", lw=2.0, marker="o", ms=3.5, label="Train Loss")
     ax[0].plot(ep, best_rec["test_loss"], color="#ff7f0e", lw=2.0, marker="s", ms=3.5, label="Test Loss")
-    ax[0].set_title("Best Run: SGD (momentum=0.9) — Loss")
+    ax[0].set_title(f"Best Run: {best_label} — Loss")
     ax[0].set_xlabel("Epoch")
     ax[0].set_ylabel("Loss")
     ax[0].set_xticks(ep)
@@ -496,7 +498,7 @@ def plot_exp8_best(best_rec):
 
     ax[1].plot(ep, best_rec["train_acc"], color="#1f77b4", lw=2.0, marker="o", ms=3.5, label="Train Acc")
     ax[1].plot(ep, best_rec["test_acc"], color="#ff7f0e", lw=2.0, marker="s", ms=3.5, label="Test Acc")
-    ax[1].set_title("Best Run: SGD (momentum=0.9) — Accuracy")
+    ax[1].set_title(f"Best Run: {best_label} — Accuracy")
     ax[1].set_xlabel("Epoch")
     ax[1].set_ylabel("Accuracy (%)")
     ax[1].set_xticks(ep)
@@ -542,6 +544,23 @@ def plot_overview_compare(recs):
     plt.close(fig)
 
 
+RUN_TITLE_LABELS = {
+    "tanh_adam": "tanh+Adam (baseline)",
+    "relu_adam": "ReLU (Adam)",
+    "maxpool_adam": "MaxPool (Adam)",
+    "nonorm_adam": "No Normalize (Adam)",
+    "tanh_sgd": "SGD (m=0.9)",
+}
+
+
+def _pick_best_run():
+    """实验 8 / 选做 E 的「最好的一次实验」：按第 10 epoch 测试准确率最高选取，并列时取测试损失更低者。"""
+    names = list(RUN_TITLE_LABELS)
+    recs = {name: _load_json(name) for name in names}
+    best_name = max(names, key=lambda n: (recs[n]["test_acc"][-1], -recs[n]["test_loss"][-1]))
+    return best_name, recs[best_name]
+
+
 def plot_all_comparisons():
     """纯 matplotlib 绘图，基于 results/*.json 生成全部对比图与最佳曲线图。"""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -552,7 +571,8 @@ def plot_all_comparisons():
     plot_pair_compare(base, recs["maxpool_adam"], "MaxPool", "Exp 4 (AvgPool vs MaxPool)", "exp4_compare_maxpool.png")
     plot_pair_compare(base, recs["nonorm_adam"], "No Normalize", "Exp 5 (Normalize Ablation)", "exp5_compare_nonorm.png")
     plot_pair_compare(base, recs["tanh_sgd"], "SGD(m=0.9)", "Exp 6 (Adam vs SGD)", "exp6_compare_sgd.png")
-    plot_exp8_best(recs["tanh_sgd"])
+    best_name, best_rec = _pick_best_run()
+    plot_exp8_best(best_rec, RUN_TITLE_LABELS[best_name])
     plot_overview_compare(recs)
     logger.info("Generated all comparison plots in %s", OUT_DIR)
 

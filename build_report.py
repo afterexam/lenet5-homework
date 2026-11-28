@@ -606,54 +606,130 @@ def main():
         )
 
     # 九、实验 8
-    _add_heading(doc, "九、实验 8：高泛化模型四条曲线深度解读（SGD momentum=0.9）")
-    _add_image(doc, "exp8_best_curves.png", "图 9  SGD(momentum=0.9) 训练/测试 Loss 与 Accuracy 四条曲线", width_cm=16.5)
-    tr_ep1 = _effective_train_loss(sgd)[0]
-    tr_ep10 = _effective_train_loss(sgd)[-1]
-    sgd_gap = sgd["train_acc"][-1] - sgd["test_acc"][-1]
-    relu_gap = relu["train_acc"][-1] - relu["test_acc"][-1]
-    maxp_gap = maxp["train_acc"][-1] - maxp["test_acc"][-1]
-    base_gap = base["train_acc"][-1] - base["test_acc"][-1]
-    exp8_text = (
-        f"五组实验中以 SGD(lr=0.01, momentum=0.9) 的泛化收敛最为稳健（第 10 epoch 测试准确率 {sgd['test_acc'][-1]:.2f}%、"
-        f"测试损失 {sgd['test_loss'][-1]:.4f}，保持原始 tanh 结构且仅略低于 ReLU 组的 {relu['test_acc'][-1]:.2f}%）。"
-        f"从四条曲线的动态演化来看：训练损失从第 1 epoch 的 {tr_ep1:.4f} 单调平滑下降至第 10 epoch 的 {tr_ep10:.4f}，"
-        f"测试损失则从 {sgd['test_loss'][0]:.4f} 持续收敛至第 10 epoch 的最低点 {sgd['test_loss'][-1]:.4f}，全程没有出现明显的回升拐点；"
-        f"准确率方面，训练准确率由 {sgd['train_acc'][0]:.2f}% 稳步提升至 {sgd['train_acc'][-1]:.2f}%，测试准确率由 {sgd['test_acc'][0]:.2f}% 升至 {sgd['test_acc'][-1]:.2f}%，"
-        f"第 10 epoch 末两条曲线的泛化间隙仅 {sgd_gap:.2f} 个百分点，为五组最小（小于 ReLU 组的 {relu_gap:.2f}pp、基线 Adam 的 {base_gap:.2f}pp 与 MaxPool 组的 {maxp_gap:.2f}pp）。"
-        "综合测试损失未反弹与极小的训练测试差距可以判断，该模型在 10 个 epoch 内基本不存在过拟合，泛化表现稳健；"
-        f"同时第 6 至第 10 epoch 测试准确率仅从 {sgd['test_acc'][5]:.2f}% 微升至 {sgd['test_acc'][-1]:.2f}%，边际收益已明显收窄，10 epoch 作为训练终点合理且充分。"
+    best_name8, best_rec8 = best_final
+    tr8 = _effective_train_loss(best_rec8)
+    best_gap8 = best_rec8["train_acc"][-1] - best_rec8["test_acc"][-1]
+    other_gap8 = sorted(
+        ((k, v["train_acc"][-1] - v["test_acc"][-1]) for k, v in all_recs.items() if k != best_name8),
+        key=lambda kv: kv[1],
     )
-    _add_para(doc, exp8_text)
+    gap_min8 = all(best_gap8 <= g for _, g in other_gap8)
+    loss_min8 = best_rec8["test_loss"][-1] <= min(r["test_loss"][-1] for r in all_recs.values())
+    final_low8 = best_rec8["test_loss"][-1] <= min(best_rec8["test_loss"])
+    min_ep8 = int(min(range(len(best_rec8["test_loss"])), key=lambda i: best_rec8["test_loss"][i])) + 1
+    tr_mono8 = all(tr8[i] <= tr8[i - 1] for i in range(1, len(tr8)))
+    ta_mono8 = all(
+        best_rec8["train_acc"][i] >= best_rec8["train_acc"][i - 1]
+        for i in range(1, len(best_rec8["train_acc"]))
+    )
+    bump8 = [
+        (i + 1, best_rec8["test_loss"][i - 1], best_rec8["test_loss"][i])
+        for i in range(1, len(best_rec8["test_loss"]))
+        if best_rec8["test_loss"][i] > best_rec8["test_loss"][i - 1]
+    ]
+    bump_ep_str = "、".join("第 {} epoch".format(e) for e, _a, _b in bump8) or "无"
+    bump_val_str = "；".join("{:.4f}→{:.4f}".format(a, b) for _e, a, b in bump8) or "无"
+    other_gap_str = "、".join("{} {:.2f}pp".format(k, g) for k, g in other_gap8)
+    runner_name8, runner8 = max(
+        ((k, v) for k, v in all_recs.items() if k != best_name8),
+        key=lambda kv: kv[1]["test_acc"][-1],
+    )
+    head8 = (
+        "按作业「用你自己最好的一次实验」的要求，选取五组中第 10 epoch 测试准确率最高的 {} 组：测试准确率 {:.2f}%，{}。{} 组以 {:.2f}%、测试损失 {:.4f} 紧随其后。从四条曲线的动态演化来看："
+    ).format(
+        best_name8,
+        best_rec8["test_acc"][-1],
+        "测试损失 {:.4f} 同为五组最低".format(best_rec8["test_loss"][-1]) if loss_min8 else "测试损失 {:.4f}".format(best_rec8["test_loss"][-1]),
+        runner_name8,
+        runner8["test_acc"][-1],
+        runner8["test_loss"][-1],
+    )
+    tr8_txt = (
+        "训练损失从第 1 epoch 的 {:.4f} 单调平滑下降至第 10 epoch 的 {:.4f}；".format(tr8[0], tr8[-1])
+        if tr_mono8
+        else "训练损失从第 1 epoch 的 {:.4f} 总体下降至第 10 epoch 的 {:.4f}；".format(tr8[0], tr8[-1])
+    )
+    te8_txt = (
+        "测试损失从 {:.4f} 整体收敛至第 10 epoch 的 {:.4f}，期间{}出现小幅回升（{}）后继续下降，属单点验证波动而非持续恶化的过拟合；".format(
+            best_rec8["test_loss"][0], best_rec8["test_loss"][-1], bump_ep_str, bump_val_str
+        )
+        if bump8
+        else "测试损失从 {:.4f} 持续收敛至第 10 epoch 的最低点 {:.4f}，全程未出现回升拐点；".format(
+            best_rec8["test_loss"][0], best_rec8["test_loss"][-1]
+        )
+    )
+    acc8_txt = "准确率方面，训练准确率由 {:.2f}% {}至 {:.2f}%，测试准确率由 {:.2f}% 升至 {:.2f}%，".format(
+        best_rec8["train_acc"][0],
+        "稳步提升" if ta_mono8 else "总体提升",
+        best_rec8["train_acc"][-1],
+        best_rec8["test_acc"][0],
+        best_rec8["test_acc"][-1],
+    )
+    gap8_txt = (
+        "第 10 epoch 末两条曲线的泛化间隙仅 {:.2f} 个百分点，为五组最小（其余为{}）。".format(best_gap8, other_gap_str)
+        if gap_min8
+        else "第 10 epoch 末泛化间隙为 {:.2f} 个百分点（五组最小为 {} 组的 {:.2f}pp）。".format(
+            best_gap8, min_gap[0], min_gap[1]["train_acc"][-1] - min_gap[1]["test_acc"][-1]
+        )
+    )
+    low8_txt = (
+        "综合末轮测试损失 {:.4f} 为全程最低点、训练测试差距极小可以判断".format(best_rec8["test_loss"][-1])
+        if final_low8
+        else "综合末轮测试损失 {:.4f} 处于全程低位（全程最低为第 {} epoch 的 {:.4f}）、训练测试差距极小可以判断".format(
+            best_rec8["test_loss"][-1], min_ep8, min(best_rec8["test_loss"])
+        )
+    )
+    concl8 = (
+        low8_txt
+        + "，该模型在 10 个 epoch 内基本不存在过拟合，泛化表现稳健；"
+        + "第 6 至第 10 epoch 测试准确率仅从 {:.2f}% 微升至 {:.2f}%，边际收益已明显收窄，10 epoch 作为训练终点合理且充分。".format(
+            best_rec8["test_acc"][5], best_rec8["test_acc"][-1]
+        )
+    )
+    _add_heading(doc, "九、实验 8：高泛化模型四条曲线深度解读（{}）".format(best_name8))
+    _add_image(doc, "exp8_best_curves.png", "图 9  {} 模型训练/测试 Loss 与 Accuracy 四条曲线".format(best_name8), width_cm=16.5)
+    _add_para(doc, head8 + tr8_txt + te8_txt + acc8_txt + gap8_txt + concl8)
 
     # 十、选做 E
     _add_heading(doc, "十、选做 E：混淆矩阵与错误样本分析")
     stats_path = RESULTS_DIR / "expE_stats.json"
     if stats_path.exists():
         estats = json.loads(stats_path.read_text(encoding="utf-8"))
-        top_str = "、".join(f"{p['true']}→{p['pred']}（{p['count']} 次）" for p in estats["top_pairs"][:5])
+        top_str = "、".join("{}→{}（{} 次）".format(p["true"], p["pred"], p["count"]) for p in estats["top_pairs"][:5])
+        top0 = estats["top_pairs"][0]
+        rev0 = next(
+            (p["count"] for p in estats["top_pairs"] if p["true"] == top0["pred"] and p["pred"] == top0["true"]),
+            0,
+        )
         _add_para(
             doc,
-            f"基于保留原版 tanh 结构的最优泛化模型（SGD 组）对全部 {estats['total']} 个测试样本进行推理，共分错 {estats['wrong']} 个样本（测试准确率 {estats['acc']:.2f}%）。"
-            f"下图混淆矩阵采用标准排布（纵轴为真实标签 True label，横轴为预测标签 Predicted label，刻度覆盖 0–9 全部类别）。"
-            f"最高频误判对（真实→预测）依次为：{top_str}。",
+            "基于五组中第 10 epoch 测试准确率最高的模型（{} 组）对全部 {} 个测试样本进行推理，共分错 {} 个样本（测试准确率 {:.2f}%）。".format(
+                best_name8, estats["total"], estats["wrong"], estats["acc"]
+            ),
+        )
+        _add_para(
+            doc,
+            "下图混淆矩阵采用标准排布（纵轴为真实标签 True label，横轴为预测标签 Predicted label，刻度覆盖 0–9 全部类别）。最高频误判对（真实→预测）依次为：{}。".format(top_str),
+        )
+        _add_image(doc, "expE_confusion.png", "图 10  {} 模型在 10,000 测试样本上的混淆矩阵".format(best_name8), width_cm=11.5)
+        _add_image(doc, "expE_wrong.png", "图 11  前 24 个典型误分样本可视化（标题为 真实标签 -> 预测标签）", width_cm=15.5)
+        pair_txt = "、".join("{}→{}（{} 次）".format(p["true"], p["pred"], p["count"]) for p in estats["top_pairs"][:3])
+        _add_para(
+            doc,
+            "第一，错误集中在拓扑结构相近的笔画对上，最高频的三对为{}，多源于圆圈闭合程度、弧线开口方向等全局形状细节的偏差；".format(pair_txt)
+            + "第二，误判具有明显不对称性（如真实 {} 判为 {} 有 {} 次，反向仅 {} 次），说明模型对这类全局形状特征的敏感度弱于局部笔画走向；".format(
+                top0["true"], top0["pred"], top0["count"], rev0
+            )
+            + "第三，相当一部分错例本身书写极为潦草或存在断笔，已接近人类肉眼判别的模糊边界。",
+            bold_prefix="错因总结：",
         )
     else:
         _add_para(
             doc,
-            "基于保留原版 tanh 结构的最优泛化模型（SGD 组）对全部 10,000 个测试样本进行推理，共分错 95 个样本（测试准确率 99.05%）。"
-            "最高频误判对（真实标签→预测标签）依次为：9→4（11 次）、5→3（8 次）、9→7（8 次）、6→1（4 次）、4→9（3 次）。",
+            "未找到 results/expE_stats.json（需先运行 python3 lenet5_final.py --exp analyze 生成）。以下图示基于五组中第 10 epoch 测试准确率最高的 {} 组模型。".format(best_name8),
         )
-    _add_image(doc, "expE_confusion.png", "图 10  SGD(momentum=0.9) 模型在 10,000 测试样本上的混淆矩阵", width_cm=11.5)
-    _add_image(doc, "expE_wrong.png", "图 11  前 24 个典型误分样本可视化（标题为 真实标签 -> 预测标签）", width_cm=15.5)
-    _add_para(
-        doc,
-        "结合图 10 与图 11 可归纳出三点规律：第一，错误高度集中在拓扑结构相近的笔画对上，如数字 9 上部圆圈未闭合或偏扁时易被误判为 4 或 7（图 11 第 3 行第 6 个与第 4 行第 5 个样本），"
-        "数字 5 下半弧开口偏宽或连笔时多次被误判为 3（如第 1 行第 2 个、第 2 行第 2 个样本），数字 4 上端封闭时易被判为 9 或 6；"
-        "第二，误判具有明显不对称性（把真实 9 判为 4 有 11 次，而把 4 判为 9 仅 3 次；把 9 判为 7 有 8 次，反向为 0 次），说明模型对「顶部闭合程度」这类全局形状特征的敏感度弱于局部笔画走向；"
-        "第三，相当一部分错例本身书写极为潦草或存在断笔，已接近人类肉眼判别的模糊边界。",
-        bold_prefix="错因总结：",
-    )
+        _add_image(doc, "expE_confusion.png", "图 10  {} 模型在 10,000 测试样本上的混淆矩阵".format(best_name8), width_cm=11.5)
+        _add_image(doc, "expE_wrong.png", "图 11  前 24 个典型误分样本可视化（标题为 真实标签 -> 预测标签）", width_cm=15.5)
 
     # 十一、交付物说明
     _add_heading(doc, "十一、代码与交付物清单")
