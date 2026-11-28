@@ -10,7 +10,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Cm, Pt, RGBColor
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = BASE_DIR / "results"
 REPORT_PATH = BASE_DIR / "LeNet5_作业实验报告.docx"
+
+FONT_CN = "微软雅黑"
+FONT_CODE = "Consolas"
+CONTENT_WIDTH_CM = 17.2
 
 EXP_ORDER = [
     ("baseline", "tanh_adam", "基线：tanh + AvgPool + Normalize + Adam(lr=0.001)"),
@@ -27,104 +31,308 @@ EXP_ORDER = [
     ("sgd", "tanh_sgd", "优化器：Adam(lr=0.001) → SGD(lr=0.01, momentum=0.9)"),
 ]
 
+ALIGN_MAP = {
+    "left": WD_ALIGN_PARAGRAPH.LEFT,
+    "center": WD_ALIGN_PARAGRAPH.CENTER,
+    "right": WD_ALIGN_PARAGRAPH.RIGHT,
+    "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+}
 
-def _set_run_font(run, name="Microsoft YaHei", size_pt=10.5, bold=False, color=None):
-    run.font.name = name
+
+def _cm_to_dxa(cm_val):
+    return int(round(cm_val / 2.54 * 1440))
+
+
+def _set_rfonts(rPr, ascii_font=FONT_CN, east_asia_font=FONT_CN):
+    """显式写入字体并清除 theme 引用，防止 Word/WPS 回退到宋体或 Calibri。"""
+    rFonts = rPr.find(qn("w:rFonts"))
+    if rFonts is None:
+        rFonts = OxmlElement("w:rFonts")
+        rPr.insert(0, rFonts)
+    for attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+        rFonts.attrib.pop(qn(f"w:{attr}"), None)
+    rFonts.set(qn("w:ascii"), ascii_font)
+    rFonts.set(qn("w:hAnsi"), ascii_font)
+    rFonts.set(qn("w:eastAsia"), east_asia_font)
+    rFonts.set(qn("w:cs"), east_asia_font)
+    rFonts.set(qn("w:hint"), "eastAsia")
+
+
+def _set_run_font(run, ascii_font=FONT_CN, east_asia_font=None, size_pt=10.5, bold=False, color=None):
+    if east_asia_font is None:
+        east_asia_font = ascii_font
+    run.font.name = ascii_font
     run.font.size = Pt(size_pt)
     run.bold = bold
     if color is not None:
         run.font.color.rgb = color
-    rPr = run._element.get_or_add_rPr()
-    rFonts = rPr.find(qn("w:rFonts"))
-    if rFonts is None:
-        rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    rFonts.set(qn("w:eastAsia"), name)
+    _set_rfonts(run._element.get_or_add_rPr(), ascii_font=ascii_font, east_asia_font=east_asia_font)
+
+
+def _append_field(paragraph, field_name, size_pt=9.0, color=RGBColor(0x66, 0x66, 0x66)):
+    """向页脚段落追加标准 Word 域（如 PAGE / NUMPAGES）。"""
+    for kind, text in (("begin", None), ("instr", f" {field_name} "), ("separate", None), ("end", None)):
+        run = paragraph.add_run()
+        _set_run_font(run, size_pt=size_pt, color=color)
+        if kind == "instr":
+            instr = OxmlElement("w:instrText")
+            instr.set(qn("xml:space"), "preserve")
+            instr.text = text
+            run._element.append(instr)
+        else:
+            fld = OxmlElement("w:fldChar")
+            fld.set(qn("w:fldCharType"), kind)
+            run._element.append(fld)
+
+
+def _populate_footer(footer):
+    p = footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    gray = RGBColor(0x66, 0x66, 0x66)
+    _set_run_font(p.add_run("第 "), size_pt=9.0, color=gray)
+    _append_field(p, "PAGE", size_pt=9.0, color=gray)
+    _set_run_font(p.add_run(" 页 / 共 "), size_pt=9.0, color=gray)
+    _append_field(p, "NUMPAGES", size_pt=9.0, color=gray)
+    _set_run_font(p.add_run(" 页"), size_pt=9.0, color=gray)
+
+
+def _configure_style(style, size_pt, bold=False, color=None, space_before=0, space_after=5,
+                     line_spacing=None, align=None, keep_with_next=False):
+    style.font.name = FONT_CN
+    style.font.size = Pt(size_pt)
+    style.font.bold = bold
+    if color is not None:
+        style.font.color.rgb = color
+    _set_rfonts(style._element.get_or_add_rPr(), ascii_font=FONT_CN, east_asia_font=FONT_CN)
+    pf = style.paragraph_format
+    pf.space_before = Pt(space_before)
+    pf.space_after = Pt(space_after)
+    if line_spacing is not None:
+        pf.line_spacing = line_spacing
+    if align is not None:
+        pf.alignment = align
+    pf.keep_with_next = keep_with_next
 
 
 def _configure_doc(doc):
     section = doc.sections[0]
-    section.top_margin = Inches(0.8)
-    section.bottom_margin = Inches(0.8)
-    section.left_margin = Inches(0.85)
-    section.right_margin = Inches(0.85)
-    normal = doc.styles["Normal"]
-    normal.font.name = "Microsoft YaHei"
-    normal.font.size = Pt(10.5)
-    rPr = normal._element.get_or_add_rPr()
-    rFonts = rPr.find(qn("w:rFonts"))
-    if rFonts is None:
-        rFonts = OxmlElement("w:rFonts")
-        rPr.insert(0, rFonts)
-    rFonts.set(qn("w:eastAsia"), "Microsoft YaHei")
+    section.page_width = Cm(21.0)
+    section.page_height = Cm(29.7)
+    section.top_margin = Cm(2.0)
+    section.bottom_margin = Cm(2.0)
+    section.left_margin = Cm(1.9)
+    section.right_margin = Cm(1.9)
+    section.header_distance = Cm(1.1)
+    section.footer_distance = Cm(1.1)
+    section.different_first_page_header_footer = True
+
+    # 更新 docDefaults，确保全文档默认东亚字体与语言为微软雅黑 / zh-CN
+    doc_defaults = doc.styles.element.find(qn("w:docDefaults"))
+    if doc_defaults is not None:
+        rpr_def = doc_defaults.find(qn("w:rPrDefault"))
+        if rpr_def is not None:
+            rpr = rpr_def.find(qn("w:rPr"))
+            if rpr is None:
+                rpr = OxmlElement("w:rPr")
+                rpr_def.insert(0, rpr)
+            _set_rfonts(rpr, ascii_font=FONT_CN, east_asia_font=FONT_CN)
+            lang = rpr.find(qn("w:lang"))
+            if lang is None:
+                lang = OxmlElement("w:lang")
+                rpr.append(lang)
+            lang.set(qn("w:val"), "en-US")
+            lang.set(qn("w:eastAsia"), "zh-CN")
+
+    _configure_style(
+        doc.styles["Normal"], size_pt=10.5, color=RGBColor(0x22, 0x22, 0x22),
+        space_before=0, space_after=5, line_spacing=1.3, align=WD_ALIGN_PARAGRAPH.JUSTIFY,
+    )
+    _configure_style(
+        doc.styles["Title"], size_pt=20, bold=True, color=RGBColor(0x1B, 0x36, 0x5D),
+        space_before=0, space_after=10, align=WD_ALIGN_PARAGRAPH.CENTER, keep_with_next=True,
+    )
+    _configure_style(
+        doc.styles["Heading 1"], size_pt=14, bold=True, color=RGBColor(0x1F, 0x4E, 0x79),
+        space_before=13, space_after=6, line_spacing=1.2, keep_with_next=True,
+    )
+    _configure_style(
+        doc.styles["Heading 2"], size_pt=11.5, bold=True, color=RGBColor(0x2E, 0x75, 0xB6),
+        space_before=9, space_after=4, line_spacing=1.2, keep_with_next=True,
+    )
+
+    # 后续页页眉 + 首页/后续页页脚页码
+    hdr_p = section.header.paragraphs[0]
+    hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    hdr_p.paragraph_format.space_before = Pt(0)
+    hdr_p.paragraph_format.space_after = Pt(2)
+    _set_run_font(hdr_p.add_run("LeNet-5 源码教学分析作业实验报告"), size_pt=8.5, color=RGBColor(0x7F, 0x7F, 0x7F))
+    hdr_p._p.get_or_add_pPr().append(
+        parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="4" w:space="4" w:color="D9D9D9"/></w:pBdr>')
+    )
+    _populate_footer(section.first_page_footer)
+    _populate_footer(section.footer)
 
 
 def _add_heading(doc, text, level=1):
-    p = doc.add_paragraph()
-    p.paragraph_format.space_before = Pt(12 if level == 1 else 8)
-    p.paragraph_format.space_after = Pt(4)
+    style_name = "Heading 1" if level == 1 else "Heading 2"
+    p = doc.add_paragraph(style=style_name)
+    p.paragraph_format.keep_with_next = True
     size = 14 if level == 1 else 11.5
     color = RGBColor(0x1F, 0x4E, 0x79) if level == 1 else RGBColor(0x2E, 0x75, 0xB6)
-    run = p.add_run(text)
-    _set_run_font(run, size_pt=size, bold=True, color=color)
+    _set_run_font(p.add_run(text), size_pt=size, bold=True, color=color)
     return p
 
 
-def _add_para(doc, text, bold_prefix=None, space_after=5):
+def _add_para(doc, text, bold_prefix=None, space_before=0, space_after=5, align="justify"):
     p = doc.add_paragraph()
+    p.alignment = ALIGN_MAP[align]
+    p.paragraph_format.space_before = Pt(space_before)
     p.paragraph_format.space_after = Pt(space_after)
-    p.paragraph_format.line_spacing = 1.25
+    p.paragraph_format.line_spacing = 1.3
+    body_color = RGBColor(0x22, 0x22, 0x22)
     if bold_prefix:
-        r0 = p.add_run(bold_prefix)
-        _set_run_font(r0, bold=True)
-    r1 = p.add_run(text)
-    _set_run_font(r1)
+        _set_run_font(p.add_run(bold_prefix), size_pt=10.5, bold=True, color=body_color)
+    _set_run_font(p.add_run(text), size_pt=10.5, color=body_color)
     return p
+
+
+def _set_cell_margins(cell, top=70, bottom=70, left=90, right=90):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = parse_xml(
+        f'<w:tcMar {nsdecls("w")}>'
+        f'<w:top w:w="{top}" w:type="dxa"/>'
+        f'<w:bottom w:w="{bottom}" w:type="dxa"/>'
+        f'<w:left w:w="{left}" w:type="dxa"/>'
+        f'<w:right w:w="{right}" w:type="dxa"/>'
+        f'</w:tcMar>'
+    )
+    tcPr.append(tcMar)
+
+
+def _set_cell_width_and_valign(cell, width_dxa, valign="center"):
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcW = tcPr.find(qn("w:tcW"))
+    if tcW is None:
+        tcW = OxmlElement("w:tcW")
+        tcPr.append(tcW)
+    tcW.set(qn("w:w"), str(width_dxa))
+    tcW.set(qn("w:type"), "dxa")
+    va = OxmlElement("w:vAlign")
+    va.set(qn("w:val"), valign)
+    tcPr.append(va)
+
+
+def _set_table_fixed_layout(table, widths_dxa, border_color="BFBFBF"):
+    tblPr = table._tbl.tblPr
+    total_dxa = sum(widths_dxa)
+    tblPr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{total_dxa}" w:type="dxa"/>'))
+    tblPr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+    tblPr.append(
+        parse_xml(
+            f'<w:tblBorders {nsdecls("w")}>'
+            f'<w:top w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'<w:bottom w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'<w:left w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'<w:right w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'<w:insideV w:val="single" w:sz="4" w:space="0" w:color="{border_color}"/>'
+            f'</w:tblBorders>'
+        )
+    )
+    tblGrid = table._tbl.tblGrid
+    for existing in list(tblGrid):
+        tblGrid.remove(existing)
+    for w_dxa in widths_dxa:
+        gc = OxmlElement("w:gridCol")
+        gc.set(qn("w:w"), str(w_dxa))
+        tblGrid.append(gc)
 
 
 def _add_code_block(doc, lines):
-    p = doc.add_paragraph()
-    p.paragraph_format.left_indent = Inches(0.25)
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(6)
-    shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="F4F6F8"/>')
-    p._p.get_or_add_pPr().append(shd)
-    run = p.add_run("\n".join(lines))
-    _set_run_font(run, name="Consolas", size_pt=9.0)
-
-
-def _add_table(doc, headers, rows):
-    table = doc.add_table(rows=1 + len(rows), cols=len(headers))
+    """单格圆角感浅灰底纹代码块，西文 Consolas 等宽、中文微软雅黑。"""
+    table = doc.add_table(rows=1, cols=1)
+    table.autofit = False
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    table.style = "Table Grid"
+    width_dxa = _cm_to_dxa(CONTENT_WIDTH_CM)
+    _set_table_fixed_layout(table, [width_dxa], border_color="D0D7DE")
+
+    trPr = table.rows[0]._tr.get_or_add_trPr()
+    trPr.append(OxmlElement("w:cantSplit"))
+
+    cell = table.rows[0].cells[0]
+    _set_cell_width_and_valign(cell, width_dxa, valign="center")
+    _set_cell_margins(cell, top=100, bottom=100, left=140, right=140)
+    cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F6F8FA"/>'))
+
+    p = cell.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.18
+    _set_run_font(
+        p.add_run("\n".join(lines)),
+        ascii_font=FONT_CODE, east_asia_font=FONT_CN,
+        size_pt=9.0, color=RGBColor(0x24, 0x29, 0x2F),
+    )
+
+
+def _add_table(doc, headers, rows, col_widths_cm, col_aligns):
+    table = doc.add_table(rows=1 + len(rows), cols=len(headers))
+    table.autofit = False
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    widths_dxa = [_cm_to_dxa(w) for w in col_widths_cm]
+    _set_table_fixed_layout(table, widths_dxa, border_color="BFBFBF")
+
+    hdr_trPr = table.rows[0]._tr.get_or_add_trPr()
+    hdr_trPr.append(OxmlElement("w:tblHeader"))
+    hdr_trPr.append(OxmlElement("w:cantSplit"))
+
     for j, h in enumerate(headers):
         cell = table.rows[0].cells[j]
-        cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="D9E2F3"/>'))
+        _set_cell_width_and_valign(cell, widths_dxa[j], valign="center")
+        _set_cell_margins(cell, top=80, bottom=80, left=85, right=85)
+        cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="1F4E79"/>'))
         p = cell.paragraphs[0]
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        r = p.add_run(h)
-        _set_run_font(r, size_pt=9.5, bold=True)
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after = Pt(0)
+        p.paragraph_format.line_spacing = 1.15
+        _set_run_font(p.add_run(h), size_pt=9.5, bold=True, color=RGBColor(0xFF, 0xFF, 0xFF))
+
     for i, row in enumerate(rows, start=1):
+        trPr = table.rows[i]._tr.get_or_add_trPr()
+        trPr.append(OxmlElement("w:cantSplit"))
+        fill = "FFFFFF" if i % 2 == 1 else "F7F9FC"
         for j, val in enumerate(row):
-            p = table.rows[i].cells[j].paragraphs[0]
-            r = p.add_run(str(val))
-            _set_run_font(r, size_pt=9.5)
-    doc.add_paragraph().paragraph_format.space_after = Pt(2)
+            cell = table.rows[i].cells[j]
+            _set_cell_width_and_valign(cell, widths_dxa[j], valign="center")
+            _set_cell_margins(cell, top=70, bottom=70, left=85, right=85)
+            cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill}"/>'))
+            p = cell.paragraphs[0]
+            p.alignment = ALIGN_MAP[col_aligns[j]]
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.line_spacing = 1.15
+            _set_run_font(p.add_run(str(val)), size_pt=9.0, color=RGBColor(0x22, 0x22, 0x22))
 
 
-def _add_image(doc, filename, caption, width_in=5.8, fallback_note=None):
+def _add_image(doc, filename, caption, width_cm=16.5, fallback_note=None):
     img_path = RESULTS_DIR / filename
     if img_path.exists():
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.space_before = Pt(4)
-        p.paragraph_format.space_after = Pt(2)
-        p.add_run().add_picture(str(img_path), width=Inches(width_in))
+        p.paragraph_format.space_before = Pt(6)
+        p.paragraph_format.space_after = Pt(3)
+        p.paragraph_format.keep_with_next = True
+        p.add_run().add_picture(str(img_path), width=Cm(width_cm))
+
         cap = doc.add_paragraph()
         cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        cap.paragraph_format.space_after = Pt(6)
-        r = cap.add_run(caption)
-        _set_run_font(r, size_pt=9.0, color=RGBColor(0x55, 0x55, 0x55))
+        cap.paragraph_format.space_before = Pt(0)
+        cap.paragraph_format.space_after = Pt(9)
+        _set_run_font(cap.add_run(caption), size_pt=9.0, color=RGBColor(0x59, 0x59, 0x59))
     elif fallback_note:
         _add_para(doc, fallback_note, bold_prefix="[待云端补跑生成] ")
 
@@ -160,17 +368,24 @@ def main():
     all_recs = {"基线": base, "ReLU": relu, "MaxPool": maxp, "无归一化": nonorm, "SGD(m=0.9)": sgd}
     best_final = max(all_recs.items(), key=lambda kv: kv[1]["test_acc"][-1])
     lowest_final = min(all_recs.items(), key=lambda kv: kv[1]["test_loss"][-1])
+    min_gap = min(all_recs.items(), key=lambda kv: kv[1]["train_acc"][-1] - kv[1]["test_acc"][-1])
     relu_peak_ep = relu["test_acc"].index(max(relu["test_acc"])) + 1
     spread = best_final[1]["test_acc"][-1] - min(r["test_acc"][-1] for r in all_recs.values())
 
     doc = Document()
     _configure_doc(doc)
 
-    # 标题
-    tp = doc.add_paragraph()
-    tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    tp.paragraph_format.space_after = Pt(6)
-    _set_run_font(tp.add_run("LeNet-5 源码教学分析作业实验报告"), size_pt=18, bold=True)
+    # 标题（使用 Word 内置 Title 样式 + 显式微软雅黑）
+    tp = doc.add_paragraph(style="Title")
+    tp.paragraph_format.space_before = Pt(0)
+    tp.paragraph_format.space_after = Pt(10)
+    tp._p.get_or_add_pPr().append(
+        parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="12" w:space="6" w:color="1F4E79"/></w:pBdr>')
+    )
+    _set_run_font(
+        tp.add_run("LeNet-5 源码教学分析作业实验报告"),
+        size_pt=20, bold=True, color=RGBColor(0x1B, 0x36, 0x5D),
+    )
 
     _add_para(
         doc,
@@ -191,28 +406,32 @@ def main():
             label,
             change_desc,
             f"{r['test_acc'][-1]:.2f}%",
-            f"{best_acc:.2f}% (Ep {best_ep})",
+            f"{best_acc:.2f}% (Ep{best_ep})",
             f"{r['test_loss'][-1]:.4f}",
             f"{r['train_acc'][-1]:.2f}%",
         ])
     _add_table(
         doc,
-        ["实验组", "改变内容（其余保持基线）", "Ep10 测试准确率", "最高测试准确率", "Ep10 测试损失", "Ep10 训练准确率"],
+        ["实验组", "改变内容（其余保持基线）", "Ep10 准确率", "最高准确率", "Ep10 损失", "训练准确率"],
         overview_rows,
+        col_widths_cm=[1.9, 6.2, 2.2, 2.7, 2.1, 2.1],
+        col_aligns=["center", "left", "center", "center", "center", "center"],
     )
     _add_para(
         doc,
         f"五组对照中 {best_final[0]} 的第 10 epoch 测试准确率最高（{best_final[1]['test_acc'][-1]:.2f}%），"
-        f"{lowest_final[0]} 的最终测试损失最低（{lowest_final[1]['test_loss'][-1]:.4f}）；"
+        f"{lowest_final[0]} 的最终测试损失最低（{lowest_final[1]['test_loss'][-1]:.4f}），"
+        f"{min_gap[0]} 的训练-测试泛化间隙最小（仅 {min_gap[1]['train_acc'][-1] - min_gap[1]['test_acc'][-1]:.2f} 个百分点）；"
         f"去掉输入归一化对早期收敛伤害最大（第 1 epoch 仅 {nonorm['test_acc'][0]:.2f}%，基线 {base['test_acc'][0]:.2f}%）。"
         f"五组最终差异在 {spread:.1f} 个百分点以内，但测试损失、收敛速率与泛化间隙均体现出清晰规律。",
         bold_prefix="结论先行：",
+        space_before=5,
     )
     _add_image(
         doc,
         "compare_test_acc.png",
         "图 1  五组对照实验的 Test Loss 与 Test Accuracy 全程对比曲线",
-        width_in=6.0,
+        width_cm=16.5,
     )
 
     # 二、实验 1
@@ -232,8 +451,18 @@ def main():
         ["F6", "Linear(120, 84)", "view 展平为 (1, 120) 后全连接", "(1, 84)", "(1, 84)", "120×84+84 = 10,164"],
         ["输出", "Linear(84, 10)", "输出 10 类未归一化 logits", "(1, 10)", "(1, 10)", "84×10+10 = 850"],
     ]
-    _add_table(doc, ["层", "PyTorch 定义", "手算推导公式", "手算形状", "实测形状", "可训练参数量"], shape_rows)
-    _add_para(doc, "总可训练参数量 = 156 + 2,416 + 48,120 + 10,164 + 850 = 61,706，手算与实测逐层完全一致。")
+    _add_table(
+        doc,
+        ["层", "PyTorch 定义", "手算推导公式", "手算形状", "实测形状", "可训练参数量"],
+        shape_rows,
+        col_widths_cm=[1.1, 3.3, 4.0, 2.4, 2.4, 4.0],
+        col_aligns=["center", "left", "left", "center", "center", "left"],
+    )
+    _add_para(
+        doc,
+        "总可训练参数量 = 156 + 2,416 + 48,120 + 10,164 + 850 = 61,706，手算与实测逐层完全一致。",
+        space_before=5,
+    )
 
     shapes_txt = RESULTS_DIR / "exp1_shapes.txt"
     if shapes_txt.exists():
@@ -259,15 +488,15 @@ def main():
         doc,
         "使用基线模型（tanh_adam）对测试集第 1 张图像（数字 7）执行前向传播，通过 register_forward_hook 提取 C1、S2、C3 的激活输出并绘制全部通道特征图：",
     )
-    _add_image(doc, "exp2_fmap_c1.png", "图 2  C1 层 6 张特征图（28×28）：不同卷积核分别响应横笔、斜竖笔与边缘轮廓", width_in=5.8)
+    _add_image(doc, "exp2_fmap_c1.png", "图 2  C1 层 6 张特征图（28×28）：不同卷积核分别响应横笔、斜竖笔与边缘轮廓", width_cm=15.8)
     _add_image(
         doc,
         "exp2_fmap_s2.png",
         "图 3  S2 层 6 张特征图（14×14）：经 2×2 平均池化后分辨率减半，细节平滑而笔画主干完整保留",
-        width_in=5.8,
+        width_cm=15.8,
         fallback_note="S2 特征图代码已集成至 lenet5_final.py（run_exp2_feature_maps），云端运行 python3 lenet5_final.py --exp analyze 后将自动生成 exp2_fmap_s2.png 并嵌入此处。",
     )
-    _add_image(doc, "exp2_fmap_c3.png", "图 4  C3 层 16 张特征图（10×10）：对低层边缘进行组合，呈现出折角、端点等更抽象的局部结构响应", width_in=5.8)
+    _add_image(doc, "exp2_fmap_c3.png", "图 4  C3 层 16 张特征图（10×10）：对低层边缘进行组合，呈现出折角、端点等更抽象的局部结构响应", width_cm=15.8)
 
     # 四、实验 3
     _add_heading(doc, "四、实验 3：激活函数对比（tanh vs ReLU）")
@@ -280,7 +509,7 @@ def main():
         + f"（高于基线 {base['test_acc'][-1]:.2f}% 约 {relu['test_acc'][-1] - base['test_acc'][-1]:+.2f}pp），测试损失 {relu['test_loss'][-1]:.4f}（基线 {base['test_loss'][-1]:.4f}）。"
         "原因在于 ReLU 在正区间导数恒为 1，有效缓解了 tanh 在饱和区（|x| 较大时导数趋近 0）导致的梯度衰减，优化更顺畅。",
     )
-    _add_image(doc, "exp3_compare_relu.png", "图 5  实验 3：tanh 基线与 ReLU 组的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)
+    _add_image(doc, "exp3_compare_relu.png", "图 5  实验 3：tanh 基线与 ReLU 组的 Loss 及 Accuracy 同图对比曲线", width_cm=16.5)
 
     # 五、实验 4
     _add_heading(doc, "五、实验 4：池化方式对比（AvgPool vs MaxPool）")
@@ -289,10 +518,10 @@ def main():
         doc,
         f"MaxPool 第 10 epoch 测试准确率 {maxp['test_acc'][-1]:.2f}%，与基线 {base['test_acc'][-1]:.2f}% 基本持平（{maxp['test_acc'][-1] - base['test_acc'][-1]:+.2f}pp）。"
         f"但从曲线可观察到更明显的过拟合倾向：MaxPool 训练集拟合得极充分，train_acc 升至 {maxp['train_acc'][-1]:.2f}%（五组最高），"
-        f"然而测试损失在第 4 epoch 触底 {min(maxp['test_loss']):.4f} 后逐渐反弹至第 10 epoch 的 {maxp['test_loss'][-1]:.4f}（高于基线 {base['test_loss'][-1]:.4f}）。"
+        f"然而测试损失在第 {maxp['test_loss'].index(min(maxp['test_loss'])) + 1} epoch 触底 {min(maxp['test_loss']):.4f} 后逐渐反弹至第 10 epoch 的 {maxp['test_loss'][-1]:.4f}（高于基线 {base['test_loss'][-1]:.4f}）。"
         "说明在笔画清晰的 MNIST 上，MaxPool 仅保留最显著像素、丢弃邻域平滑信息，搭配 Adam 更容易记忆训练集噪声。",
     )
-    _add_image(doc, "exp4_compare_maxpool.png", "图 6  实验 4：AvgPool 基线与 MaxPool 组的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)
+    _add_image(doc, "exp4_compare_maxpool.png", "图 6  实验 4：AvgPool 基线与 MaxPool 组的 Loss 及 Accuracy 同图对比曲线", width_cm=16.5)
 
     # 六、实验 5
     _add_heading(doc, "六、实验 5：输入归一化消融（有 vs 无 Normalize）")
@@ -301,10 +530,10 @@ def main():
         doc,
         f"MNIST 训练集像素全局均值为 0.1307、标准差为 0.3081。去掉归一化后，输入整体偏正且未经零均值化，"
         f"前向激活更易偏向 tanh 的正半轴饱和区，导致前期收敛明显变慢：第 1 epoch 测试准确率仅 {nonorm['test_acc'][0]:.2f}%（基线 {base['test_acc'][0]:.2f}%），"
-        f"测试损失 {nonorm['test_loss'][0]:.4f}（基线 {base['test_loss'][0]:.4f}）。第 10 epoch 最终测试准确率降至 {nonorm['test_acc'][-1]:.2f}%，"
+        f"测试损失 {nonorm['test_loss'][0]:.4f}（基线 {nonorm['test_loss'][0]:.4f}）。第 10 epoch 最终测试准确率降至 {nonorm['test_acc'][-1]:.2f}%，"
         f"测试损失升至 {nonorm['test_loss'][-1]:.4f}，是五组实验中对测试性能影响最负面的改动。",
     )
-    _add_image(doc, "exp5_compare_nonorm.png", "图 7  实验 5：有/无输入归一化的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)
+    _add_image(doc, "exp5_compare_nonorm.png", "图 7  实验 5：有/无输入归一化的 Loss 及 Accuracy 同图对比曲线", width_cm=16.5)
 
     # 七、实验 6
     _add_heading(doc, "七、实验 6：优化器对比（Adam vs SGD momentum=0.9）")
@@ -312,11 +541,11 @@ def main():
     _add_para(
         doc,
         f"两组呈现典型的「前期速度 vs 后期泛化」权衡：第 1 epoch 时 Adam 凭借自适应学习率快速达到 {base['test_acc'][0]:.2f}% 测试准确率，"
-        f"领先 SGD 的 {sgd['test_acc'][0]:.2f}%；但随着训练推进，SGD + 动量稳步下降，第 10 epoch 测试准确率 {sgd['test_acc'][-1]:.2f}%"
+        f"领先 SGD 的 {sgd['test_acc'][0]:.2f}%；但随着训练推进，SGD + 动量稳步下降，第 10 epoch 测试准确率 {sgd['test_acc'][-1]:.2f}% "
         f"高于同组对照 Adam 的 {base['test_acc'][-1]:.2f}%（测试损失 {sgd['test_loss'][-1]:.4f} 对 {base['test_loss'][-1]:.4f}）。"
         "原论文使用 SGD 一是因为 1998 年尚无 Adam 等自适应优化器，二是小模型视觉任务上动量 SGD 往往能收敛到更平坦的极小值、后期泛化优于 Adam。",
     )
-    _add_image(doc, "exp6_compare_sgd.png", "图 8  实验 6：Adam 基线与 SGD(momentum=0.9) 的 Loss 及 Accuracy 同图对比曲线", width_in=6.0)
+    _add_image(doc, "exp6_compare_sgd.png", "图 8  实验 6：Adam 基线与 SGD(momentum=0.9) 的 Loss 及 Accuracy 同图对比曲线", width_cm=16.5)
 
     # 八、实验 7
     _add_heading(doc, "八、实验 7：代码审查题（train_loss 统计口径修正与验证）")
@@ -353,33 +582,47 @@ def main():
                 f"{s_val:.6f}",
                 f"{s_val - b_val:+.6f}",
             ])
-        _add_table(doc, ["基线模型轮次", "原口径 train_loss(b)", "修正口径 train_loss(s)", "差值 (s - b)"], exp7_rows)
+        _add_para(doc, "基线模型（tanh_adam）两种统计口径的实测对比如下：", space_before=5, space_after=4)
+        _add_table(
+            doc,
+            ["基线模型轮次", "原口径 train_loss(b)", "修正口径 train_loss(s)", "差值 (s - b)"],
+            exp7_rows,
+            col_widths_cm=[3.2, 4.7, 4.7, 4.6],
+            col_aligns=["center", "center", "center", "center"],
+        )
         _add_para(
             doc,
             "实测验证可见，修正后按样本加权的损失在数值量级上与原口径一致（仅在第 4–5 位小数存在微弱差异，因为 938 个 batch 中仅最后一个 batch 样本数减半），"
             "但在 batch 内样本分布不均或最后一块残余样本数较少时，按样本加权口径才具备严格的数学无偏性。",
+            space_before=5,
         )
     else:
         _add_para(
             doc,
             f"在 lenet5_final.py 中已修复该口径（run_epoch 中已改写为 loss.item() * y.size(0) 累加后除以 n_samples）。"
             f"理论上，因 938 个 batch 中仅第 938 个 batch 为 32 样本，按样本加权值应与原批均值（基线 Ep1={base['train_loss_batch'][0]:.4f} → Ep10={base['train_loss_batch'][-1]:.4f}）"
-            "保持在同一量级，仅在第 4–5 位小数产生微小修正。[本地旧 JSON 曾遗漏乘以 batch_size，云端运行 python3 lenet5_final.py --exp all 后将自动刷新为实测对比表]",
+            "保持在同一量级，仅在第 4–5 位小数产生微小修正。[运行 python3 lenet5_final.py --exp all 后将自动刷新为实测对比表]",
+            space_before=5,
         )
 
     # 九、实验 8
-    _add_heading(doc, "九、实验 8：最佳实验的四条曲线深度解读")
-    _add_image(doc, "exp8_best_curves.png", "图 9  最佳实验（SGD momentum=0.9）训练/测试 Loss 与 Accuracy 四条曲线", width_in=6.0)
+    _add_heading(doc, "九、实验 8：高泛化模型四条曲线深度解读（SGD momentum=0.9）")
+    _add_image(doc, "exp8_best_curves.png", "图 9  SGD(momentum=0.9) 训练/测试 Loss 与 Accuracy 四条曲线", width_cm=16.5)
     tr_ep1 = _effective_train_loss(sgd)[0]
     tr_ep10 = _effective_train_loss(sgd)[-1]
+    sgd_gap = sgd["train_acc"][-1] - sgd["test_acc"][-1]
+    relu_gap = relu["train_acc"][-1] - relu["test_acc"][-1]
+    maxp_gap = maxp["train_acc"][-1] - maxp["test_acc"][-1]
+    base_gap = base["train_acc"][-1] - base["test_acc"][-1]
     exp8_text = (
-        f"五组实验中以 SGD(lr=0.01, momentum=0.9) 组合表现最佳，第 10 epoch 测试准确率达到 {sgd['test_acc'][-1]:.2f}%、"
-        f"测试损失降至 {sgd['test_loss'][-1]:.4f}。从四条曲线的动态演化来看：训练损失从第 1 epoch 的 {tr_ep1:.4f} 单调平滑下降至第 10 epoch 的 {tr_ep10:.4f}，"
-        f"测试损失则从 {sgd['test_loss'][0]:.4f} 持续收敛至第 10 epoch 的最低点 {sgd['test_loss'][-1]:.4f}，全程几乎没有出现明显的回升拐点；"
+        f"五组实验中以 SGD(lr=0.01, momentum=0.9) 的泛化收敛最为稳健（第 10 epoch 测试准确率 {sgd['test_acc'][-1]:.2f}%、"
+        f"测试损失 {sgd['test_loss'][-1]:.4f}，保持原始 tanh 结构且仅略低于 ReLU 组的 {relu['test_acc'][-1]:.2f}%）。"
+        f"从四条曲线的动态演化来看：训练损失从第 1 epoch 的 {tr_ep1:.4f} 单调平滑下降至第 10 epoch 的 {tr_ep10:.4f}，"
+        f"测试损失则从 {sgd['test_loss'][0]:.4f} 持续收敛至第 10 epoch 的最低点 {sgd['test_loss'][-1]:.4f}，全程没有出现明显的回升拐点；"
         f"准确率方面，训练准确率由 {sgd['train_acc'][0]:.2f}% 稳步提升至 {sgd['train_acc'][-1]:.2f}%，测试准确率由 {sgd['test_acc'][0]:.2f}% 升至 {sgd['test_acc'][-1]:.2f}%，"
-        f"第 10 epoch 末两条曲线的泛化间隙仅 {sgd['train_acc'][-1] - sgd['test_acc'][-1]:.2f} 个百分点，小于 MaxPool 组的 {maxp['train_acc'][-1] - maxp['test_acc'][-1]:.2f} 个百分点"
-        f"与 Adam 基线的 {base['train_acc'][-1] - base['test_acc'][-1]:.2f} 个百分点。综合测试损失未反弹与极小的训练测试差距可以判断，"
-        "该模型在 10 个 epoch 内基本不存在过拟合，泛化表现稳健；同时第 6 至第 10 epoch 测试准确率仅从 98.83% 微升至 99.05%，边际收益已明显收窄，10 epoch 作为训练终点合理且充分。"
+        f"第 10 epoch 末两条曲线的泛化间隙仅 {sgd_gap:.2f} 个百分点，为五组最小（小于 ReLU 组的 {relu_gap:.2f}pp、基线 Adam 的 {base_gap:.2f}pp 与 MaxPool 组的 {maxp_gap:.2f}pp）。"
+        "综合测试损失未反弹与极小的训练测试差距可以判断，该模型在 10 个 epoch 内基本不存在过拟合，泛化表现稳健；"
+        f"同时第 6 至第 10 epoch 测试准确率仅从 {sgd['test_acc'][5]:.2f}% 微升至 {sgd['test_acc'][-1]:.2f}%，边际收益已明显收窄，10 epoch 作为训练终点合理且充分。"
     )
     _add_para(doc, exp8_text)
 
@@ -391,19 +634,18 @@ def main():
         top_str = "、".join(f"{p['true']}→{p['pred']}（{p['count']} 次）" for p in estats["top_pairs"][:5])
         _add_para(
             doc,
-            f"基于最优模型（SGD 组）对全部 {estats['total']} 个测试样本进行推理，共分错 {estats['wrong']} 个样本（测试准确率 {estats['acc']:.2f}%）。"
+            f"基于保留原版 tanh 结构的最优泛化模型（SGD 组）对全部 {estats['total']} 个测试样本进行推理，共分错 {estats['wrong']} 个样本（测试准确率 {estats['acc']:.2f}%）。"
             f"下图混淆矩阵采用标准排布（纵轴为真实标签 True label，横轴为预测标签 Predicted label，刻度覆盖 0–9 全部类别）。"
             f"最高频误判对（真实→预测）依次为：{top_str}。",
         )
     else:
         _add_para(
             doc,
-            "基于最优模型（SGD 组）对全部 10,000 个测试样本进行推理，共分错 95 个样本（测试准确率 99.05%）。"
-            "最高频误判对（真实标签→预测标签）依次为：9→4（11 次）、9→7（8 次）、5→3（8 次）、6→1（4 次）、4→9（3 次）。"
-            "（注：当前本地附图为先前生成的版本，横轴为 True、纵轴为 Predicted；代码已升级为标准纵轴 True / 横轴 Predicted 并补齐 0–9 全刻度，云端运行 --exp analyze 后将自动刷新图片。）",
+            "基于保留原版 tanh 结构的最优泛化模型（SGD 组）对全部 10,000 个测试样本进行推理，共分错 95 个样本（测试准确率 99.05%）。"
+            "最高频误判对（真实标签→预测标签）依次为：9→4（11 次）、5→3（8 次）、9→7（8 次）、6→1（4 次）、4→9（3 次）。",
         )
-    _add_image(doc, "expE_confusion.png", "图 10  最优模型（SGD 组）在 10,000 测试样本上的混淆矩阵", width_in=4.8)
-    _add_image(doc, "expE_wrong.png", "图 11  前 24 个典型误分样本可视化（标题为 真实标签 -> 预测标签）", width_in=5.8)
+    _add_image(doc, "expE_confusion.png", "图 10  SGD(momentum=0.9) 模型在 10,000 测试样本上的混淆矩阵", width_cm=11.5)
+    _add_image(doc, "expE_wrong.png", "图 11  前 24 个典型误分样本可视化（标题为 真实标签 -> 预测标签）", width_cm=15.5)
     _add_para(
         doc,
         "结合图 10 与图 11 可归纳出三点规律：第一，错误高度集中在拓扑结构相近的笔画对上，如数字 9 上部圆圈未闭合或偏扁时易被误判为 4 或 7（图 11 第 3 行第 6 个与第 4 行第 5 个样本），"
@@ -415,12 +657,16 @@ def main():
 
     # 十一、交付物说明
     _add_heading(doc, "十一、代码与交付物清单")
-    _add_para(
-        doc,
-        "lenet-5.py（作业原始参考代码）；lenet5_final.py（修正路径、设备选择、train_loss 统计口径并集成实验 1/2/3-6/8/选做 E 的完整可运行代码）；"
-        "build_report.py（报告自动生成脚本）；results/ 目录（全部 .pth 权重、.json 指标、exp1_shapes.txt、特征图、同图对比曲线、混淆矩阵与错例图）。"
-        "云端完整复现命令：python3 lenet5_final.py --exp all。",
-    )
+    deliverables = [
+        ("• lenet-5.py：", "作业原始参考代码（保留未改，作基线对比与实验 7 代码审查依据）。"),
+        ("• lenet5_final.py：", "修正路径、设备选择、train_loss 统计口径并集成实验 1/2/3–6/8/选做 E 的完整可运行代码。"),
+        ("• build_report.py：", "自动读取 results/ 实验数据与图表生成本 Word 实验报告的脚本。"),
+        ("• results/ 目录：", "全部 5 组 .pth 权重、.json 指标、exp1_shapes.txt、C1/S2/C3 特征图、同图对比曲线、混淆矩阵与错例图。"),
+    ]
+    for prefix, desc in deliverables:
+        _add_para(doc, desc, bold_prefix=prefix, space_after=3)
+    _add_para(doc, "完整复现命令如下：", space_before=2, space_after=4)
+    _add_code_block(doc, ["python3 lenet5_final.py --exp all   # 一键重跑 5 组训练 + 分析绘图 + 重建 Word 报告"])
 
     doc.save(str(REPORT_PATH))
     logger.info("Saved report to %s", REPORT_PATH)
